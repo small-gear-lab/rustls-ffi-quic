@@ -182,6 +182,12 @@ Done:
 6. `--capath` and `--pinnedpubkey` in curl's Rustls backend, as curl patches (`rustls_certificate_get_der` and
    `add_pem` of rustls-ffi); for pinning over HTTP/3 this library returns the certificates of the server
    (`rustls_quic_connection_get_peer_certificate`) and the ngtcp2 helper hands them to curl.
+7. **SHA-256** (`rustls_default_crypto_provider_sha256_start` and `rustls_sha256_context_*`,
+   `librustls/src/crypto_provider.rs`): an incremental SHA-256 with the hash of the default crypto provider
+   (aws-lc-rs). curl 8.24.0 dropped its own SHA-256 and has none for Rustls, and `Curl_pin_peer_pubkey`
+   (`--pinnedpubkey sha256//...`), Digest SHA-256 and AWS SigV4 need one. rustls-ffi has no call for a hash by itself;
+   the hash of the TLS 1.3 cipher suites of the provider is what is reached. The interface is the one curl's other
+   backends give (start, update, finish, and free also when the computation is given up).
 
 Not done yet:
 

@@ -29,6 +29,12 @@
 
 
 /**
+ * The length in bytes of a SHA-256 digest, the size of the buffer that
+ * `rustls_sha256_context_finish` writes.
+ */
+#define RUSTLS_SHA256_DIGEST_LEN 32
+
+/**
  * The QUIC version a connection runs, which governs version-specific behaviour of TLS.
  */
 #define RUSTLS_QUIC_VERSION_V1 1
@@ -449,6 +455,11 @@ typedef struct rustls_server_config rustls_server_config;
  * [`ConfigBuilder`]: https://docs.rs/rustls/latest/rustls/struct.ConfigBuilder.html
  */
 typedef struct rustls_server_config_builder rustls_server_config_builder;
+
+/**
+ * An incremental SHA-256 computation, made by `rustls_default_crypto_provider_sha256_start`.
+ */
+typedef struct rustls_sha256_context rustls_sha256_context;
 
 /**
  * A signing key that can be used to construct a certified key.
@@ -2471,6 +2482,51 @@ const struct rustls_supported_ciphersuite *rustls_default_crypto_provider_cipher
  * or `RUSTLS_RESULT_GET_RANDOM_FAILED` on failure.
  */
 rustls_result rustls_default_crypto_provider_random(uint8_t *buff, size_t len);
+
+/**
+ * Start a SHA-256 computation with the hash of the process-wide default crypto provider.
+ *
+ * When this function returns `RUSTLS_RESULT_OK`, a pointer to the `rustls_sha256_context` is
+ * written to `ctx_out`. Feed it with `rustls_sha256_context_update`, get the digest with
+ * `rustls_sha256_context_finish`, and free it with `rustls_sha256_context_free` (also after
+ * `finish`, and when the computation is given up).
+ *
+ * Returns `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER` when there is no default provider, and
+ * `RUSTLS_RESULT_GENERAL` when the provider has no SHA-256 (it has one in the TLS 1.3 cipher
+ * suites of the `aws-lc-rs` and `ring` providers). On error, `ctx_out` is unchanged.
+ *
+ * rustls-ffi has no call for a hash by itself: this uses the hash of the TLS 1.3 cipher suites
+ * of the provider.
+ */
+rustls_result rustls_default_crypto_provider_sha256_start(struct rustls_sha256_context **ctx_out);
+
+/**
+ * Add the `len` bytes at `input` to the computation.
+ *
+ * `input` must not be `NULL`, also when `len` is 0. Returns `RUSTLS_RESULT_NULL_PARAMETER` for a
+ * `NULL` argument, and `RUSTLS_RESULT_ALREADY_USED` after `rustls_sha256_context_finish`.
+ */
+rustls_result rustls_sha256_context_update(struct rustls_sha256_context *ctx,
+                                           const uint8_t *input,
+                                           size_t len);
+
+/**
+ * Write the digest to `out`, which must point to a buffer of at least
+ * `RUSTLS_SHA256_DIGEST_LEN` (32) bytes, and end the computation: the `rustls_sha256_context`
+ * still has to be freed, and cannot be used for another computation.
+ *
+ * Returns `RUSTLS_RESULT_NULL_PARAMETER` for a `NULL` argument, and
+ * `RUSTLS_RESULT_ALREADY_USED` when called twice.
+ */
+rustls_result rustls_sha256_context_finish(struct rustls_sha256_context *ctx, uint8_t *out);
+
+/**
+ * Free the `rustls_sha256_context`.
+ *
+ * Calling with `NULL` is fine.
+ * Must not be called twice with the same value.
+ */
+void rustls_sha256_context_free(struct rustls_sha256_context *ctx);
 
 /**
  * Frees the `rustls_signing_key`. This is safe to call with a `NULL` argument, but

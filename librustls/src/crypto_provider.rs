@@ -5,6 +5,7 @@ use libc::size_t;
 use rustls::SupportedCipherSuite;
 #[cfg(feature = "aws-lc-rs")]
 use rustls::crypto::aws_lc_rs;
+use rustls::crypto::hash::{Context as HashContext, HashAlgorithm};
 #[cfg(feature = "ring")]
 use rustls::crypto::ring;
 use rustls::crypto::{CryptoProvider, hpke};
@@ -495,6 +496,111 @@ pub extern "C" fn rustls_default_crypto_provider_random(
     }
 }
 
+/// The length in bytes of a SHA-256 digest, the size of the buffer that
+/// `rustls_sha256_context_finish` writes.
+pub const RUSTLS_SHA256_DIGEST_LEN: size_t = 32;
+
+/// An incremental SHA-256 computation, made by `rustls_default_crypto_provider_sha256_start`.
+pub struct rustls_sha256_context {
+    _private: [u8; 0],
+}
+
+impl Castable for rustls_sha256_context {
+    type Ownership = OwnershipBox;
+    // `None` once `rustls_sha256_context_finish` has taken the computation.
+    type RustType = Option<Box<dyn HashContext>>;
+}
+
+/// Start a SHA-256 computation with the hash of the process-wide default crypto provider.
+///
+/// When this function returns `RUSTLS_RESULT_OK`, a pointer to the `rustls_sha256_context` is
+/// written to `ctx_out`. Feed it with `rustls_sha256_context_update`, get the digest with
+/// `rustls_sha256_context_finish`, and free it with `rustls_sha256_context_free` (also after
+/// `finish`, and when the computation is given up).
+///
+/// Returns `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER` when there is no default provider, and
+/// `RUSTLS_RESULT_GENERAL` when the provider has no SHA-256 (it has one in the TLS 1.3 cipher
+/// suites of the `aws-lc-rs` and `ring` providers). On error, `ctx_out` is unchanged.
+///
+/// rustls-ffi has no call for a hash by itself: this uses the hash of the TLS 1.3 cipher suites
+/// of the provider.
+#[no_mangle]
+pub extern "C" fn rustls_default_crypto_provider_sha256_start(
+    ctx_out: *mut *mut rustls_sha256_context,
+) -> rustls_result {
+    ffi_panic_boundary! {
+        let ctx_out = try_mut_from_ptr_ptr!(ctx_out);
+        let Some(provider) = get_default_or_install_from_crate_features() else {
+            return rustls_result::NoDefaultCryptoProvider;
+        };
+        let sha256 = provider.cipher_suites.iter().find_map(|suite| {
+            let hash = suite.tls13()?.common.hash_provider;
+            (hash.algorithm() == HashAlgorithm::SHA256).then_some(hash)
+        });
+        match sha256 {
+            Some(hash) => {
+                set_boxed_mut_ptr(ctx_out, Some(hash.start()));
+                rustls_result::Ok
+            }
+            None => rustls_result::General,
+        }
+    }
+}
+
+/// Add the `len` bytes at `input` to the computation.
+///
+/// `input` must not be `NULL`, also when `len` is 0. Returns `RUSTLS_RESULT_NULL_PARAMETER` for a
+/// `NULL` argument, and `RUSTLS_RESULT_ALREADY_USED` after `rustls_sha256_context_finish`.
+#[no_mangle]
+pub extern "C" fn rustls_sha256_context_update(
+    ctx: *mut rustls_sha256_context,
+    input: *const u8,
+    len: size_t,
+) -> rustls_result {
+    ffi_panic_boundary! {
+        let ctx = try_mut_from_ptr!(ctx);
+        let input = try_slice!(input, len);
+        match ctx {
+            Some(ctx) => {
+                ctx.update(input);
+                rustls_result::Ok
+            }
+            None => rustls_result::AlreadyUsed,
+        }
+    }
+}
+
+/// Write the digest to `out`, which must point to a buffer of at least
+/// `RUSTLS_SHA256_DIGEST_LEN` (32) bytes, and end the computation: the `rustls_sha256_context`
+/// still has to be freed, and cannot be used for another computation.
+///
+/// Returns `RUSTLS_RESULT_NULL_PARAMETER` for a `NULL` argument, and
+/// `RUSTLS_RESULT_ALREADY_USED` when called twice.
+#[no_mangle]
+pub extern "C" fn rustls_sha256_context_finish(
+    ctx: *mut rustls_sha256_context,
+    out: *mut u8,
+) -> rustls_result {
+    ffi_panic_boundary! {
+        let ctx = try_mut_from_ptr!(ctx);
+        let out = try_slice_mut!(out, RUSTLS_SHA256_DIGEST_LEN);
+        let ctx = try_take!(ctx);
+        out.copy_from_slice(ctx.finish().as_ref());
+        rustls_result::Ok
+    }
+}
+
+/// Free the `rustls_sha256_context`.
+///
+/// Calling with `NULL` is fine.
+/// Must not be called twice with the same value.
+#[no_mangle]
+pub extern "C" fn rustls_sha256_context_free(ctx: *mut rustls_sha256_context) {
+    ffi_panic_boundary! {
+        free_box(ctx);
+    }
+}
+
 /// A signing key that can be used to construct a certified key.
 // NOTE: we box cast an arc over the dyn trait per the pattern described
 //   in our docs[0] for dynamically sized types.
@@ -671,6 +777,95 @@ mod tests {
         let result = rustls_default_crypto_provider_random(buff.as_mut_ptr(), buff.len());
         assert_eq!(result, rustls_result::Ok);
         assert_ne!(buff, vec![0; 32]);
+    }
+
+    /// Run a SHA-256 computation over `chunks` and return the digest in hex.
+    fn sha256_hex(chunks: &[&[u8]]) -> String {
+        let mut ctx = ptr::null_mut();
+        assert_eq!(
+            rustls_default_crypto_provider_sha256_start(&mut ctx),
+            rustls_result::Ok
+        );
+        assert!(!ctx.is_null());
+        for chunk in chunks {
+            // An empty slice still needs a non-NULL pointer.
+            let result = rustls_sha256_context_update(ctx, chunk.as_ptr(), chunk.len());
+            assert_eq!(result, rustls_result::Ok);
+        }
+        let mut out = [0u8; 32];
+        assert_eq!(
+            rustls_sha256_context_finish(ctx, out.as_mut_ptr()),
+            rustls_result::Ok
+        );
+        // The computation is over, but the context is still there to be freed.
+        assert_eq!(
+            rustls_sha256_context_update(ctx, b"x".as_ptr(), 1),
+            rustls_result::AlreadyUsed
+        );
+        assert_eq!(
+            rustls_sha256_context_finish(ctx, out.as_mut_ptr()),
+            rustls_result::AlreadyUsed
+        );
+        rustls_sha256_context_free(ctx);
+        out.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// SHA-256 of the default provider against known digests (FIPS 180-2 examples), in one piece
+    /// and in several.
+    #[test]
+    fn default_sha256() {
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(sha256_hex(&[b"abc"]), abc);
+        assert_eq!(sha256_hex(&[b"a", b"", b"bc"]), abc);
+        assert_eq!(
+            sha256_hex(&[b""]),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(&[b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"]),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        // More than one block of 64 bytes, in pieces that do not line up with the blocks.
+        let a = vec![b'a'; 1_000_000];
+        let pieces: Vec<&[u8]> = a.chunks(997).collect();
+        assert_eq!(
+            sha256_hex(&pieces),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn sha256_null_parameters() {
+        assert_eq!(
+            rustls_default_crypto_provider_sha256_start(ptr::null_mut()),
+            rustls_result::NullParameter
+        );
+        let mut ctx = ptr::null_mut();
+        assert_eq!(
+            rustls_default_crypto_provider_sha256_start(&mut ctx),
+            rustls_result::Ok
+        );
+        let mut out = [0u8; 32];
+        assert_eq!(
+            rustls_sha256_context_update(ptr::null_mut(), b"a".as_ptr(), 1),
+            rustls_result::NullParameter
+        );
+        assert_eq!(
+            rustls_sha256_context_update(ctx, ptr::null(), 1),
+            rustls_result::NullParameter
+        );
+        assert_eq!(
+            rustls_sha256_context_finish(ctx, ptr::null_mut()),
+            rustls_result::NullParameter
+        );
+        assert_eq!(
+            rustls_sha256_context_finish(ptr::null_mut(), out.as_mut_ptr()),
+            rustls_result::NullParameter
+        );
+        assert_eq!(out, [0; 32]);
+        // A computation that is given up is freed without a finish; NULL is fine too.
+        rustls_sha256_context_free(ctx);
+        rustls_sha256_context_free(ptr::null_mut());
     }
 
     #[test]
