@@ -26,6 +26,7 @@ pub mod io;
 pub mod keylog;
 pub mod log;
 mod panic;
+pub mod quic;
 pub mod rslice;
 pub mod server;
 pub mod session;
