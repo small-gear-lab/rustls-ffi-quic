@@ -29,6 +29,37 @@
 
 
 /**
+ * The QUIC version a connection runs, which governs version-specific behaviour of TLS.
+ */
+#define RUSTLS_QUIC_VERSION_V1 1
+
+#define RUSTLS_QUIC_VERSION_V2 2
+
+#define RUSTLS_QUIC_VERSION_V1_DRAFT 29
+
+/**
+ * Which keys `rustls_quic_connection_write_hs` made available after the bytes it wrote.
+ */
+#define RUSTLS_QUIC_KEYS_NONE 0
+
+#define RUSTLS_QUIC_KEYS_HANDSHAKE 1
+
+#define RUSTLS_QUIC_KEYS_ONE_RTT 2
+
+/**
+ * Which traffic secret `rustls_quic_connection_get_secret` returns.
+ */
+#define RUSTLS_QUIC_SECRET_CLIENT_EARLY 0
+
+#define RUSTLS_QUIC_SECRET_CLIENT_HANDSHAKE 1
+
+#define RUSTLS_QUIC_SECRET_SERVER_HANDSHAKE 2
+
+#define RUSTLS_QUIC_SECRET_CLIENT_APPLICATION 3
+
+#define RUSTLS_QUIC_SECRET_SERVER_APPLICATION 4
+
+/**
  * Numeric error codes returned from rustls-ffi API functions.
  */
 enum rustls_result
@@ -357,6 +388,13 @@ typedef struct rustls_hpke rustls_hpke;
  * [`std::io::IoSlice`]: https://doc.rust-lang.org/std/io/struct.IoSlice.html
  */
 typedef struct rustls_iovec rustls_iovec;
+
+/**
+ * A QUIC client connection, the TLS side of it only.
+ *
+ * Under the hood, this object corresponds to a `rustls::quic::ClientConnection`.
+ */
+typedef struct rustls_quic_connection rustls_quic_connection;
 
 /**
  * A root certificate store.
@@ -2484,6 +2522,105 @@ bool rustls_result_is_cert_error(unsigned int result);
  * The returned string has static lifetime and does not need to be freed.
  */
 struct rustls_str rustls_log_level_str(rustls_log_level level);
+
+/**
+ * Create a QUIC client connection. `params` is the TLS-encoded QUIC transport parameters
+ * to send. `alpn_protocols` overrides the ALPN of the config as
+ * `rustls_client_connection_new_alpn` does. The config must allow TLS 1.3.
+ */
+rustls_result rustls_quic_client_connection_new(const struct rustls_client_config *config,
+                                                uint32_t quic_version,
+                                                const char *server_name,
+                                                const struct rustls_slice_bytes *alpn_protocols,
+                                                size_t alpn_protocols_len,
+                                                const uint8_t *params,
+                                                size_t params_len,
+                                                struct rustls_quic_connection **conn_out);
+
+/**
+ * Give the connection the handshake bytes that arrived in CRYPTO frames, in order, at the
+ * encryption level they were received at.
+ */
+rustls_result rustls_quic_connection_read_hs(struct rustls_quic_connection *conn,
+                                             const uint8_t *data,
+                                             size_t len);
+
+/**
+ * Take the handshake bytes to send, at the current encryption level. After them, the
+ * connection may have new keys: `*keys_out` says which (`RUSTLS_QUIC_KEYS_*`).
+ *
+ * Writes at most `cap` bytes to `out` and the count to `*len_out`. If there are more, they are
+ * kept: call again, and `*keys_out` stays `RUSTLS_QUIC_KEYS_NONE` until the call that writes the
+ * last bytes of the level. Call this after every `rustls_quic_connection_read_hs`: the bytes of
+ * two levels would run together otherwise.
+ */
+rustls_result rustls_quic_connection_write_hs(struct rustls_quic_connection *conn,
+                                              uint8_t *out,
+                                              size_t cap,
+                                              size_t *len_out,
+                                              uint32_t *keys_out);
+
+/**
+ * Whether the handshake is still going on.
+ */
+bool rustls_quic_connection_is_handshaking(const struct rustls_quic_connection *conn);
+
+/**
+ * Get the TLS alert to send when the handshake failed (check it after `rustls_quic_connection_read_hs`
+ * returned an error). Stores it in `alert_out` and returns `RUSTLS_RESULT_OK`, or returns
+ * `RUSTLS_RESULT_NOT_FOUND` when there is none.
+ */
+rustls_result rustls_quic_connection_get_alert(const struct rustls_quic_connection *conn,
+                                               uint8_t *alert_out);
+
+/**
+ * Copy a traffic secret (`RUSTLS_QUIC_SECRET_*`) to `out`, which has room for `cap` bytes, and its length
+ * to `*len_out`.
+ *
+ * Returns `RUSTLS_RESULT_NOT_FOUND` while the secret does not exist yet, `RUSTLS_RESULT_INVALID_PARAMETER`
+ * for an unknown `kind`, and `RUSTLS_RESULT_INSUFFICIENT_SIZE` if it does not fit (48 bytes are enough
+ * for every secret). Each secret exists from the moment the handshake bytes that give it have been read
+ * (`rustls_quic_connection_read_hs`), which is before `rustls_quic_connection_write_hs` reports the keys.
+ */
+rustls_result rustls_quic_connection_get_secret(const struct rustls_quic_connection *conn,
+                                                uint32_t kind,
+                                                uint8_t *out,
+                                                size_t cap,
+                                                size_t *len_out);
+
+/**
+ * Retrieves the [IANA registered cipher suite identifier] agreed with the peer (0x1301, 0x1302 or
+ * 0x1303 for TLS 1.3).
+ *
+ * This returns `TLS_NULL_WITH_NULL_NULL` (0x0000) until the ciphersuite is agreed.
+ *
+ * [IANA registered cipher suite identifier]: https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-4
+ */
+uint16_t rustls_quic_connection_get_negotiated_ciphersuite(const struct rustls_quic_connection *conn);
+
+/**
+ * Get the `i`-th certificate that the server sent (0 is the end-entity certificate), or NULL when there is
+ * none: before the handshake has got that far, or `i` is past the last. Use `rustls_certificate_get_der` on
+ * it. The pointer is valid until the connection is changed or freed.
+ */
+const struct rustls_certificate *rustls_quic_connection_get_peer_certificate(const struct rustls_quic_connection *conn,
+                                                                             size_t i);
+
+/**
+ * Get the QUIC transport parameters of the peer, as they came in the handshake. Stores a pointer to a
+ * borrowed buffer of bytes, and its length, in the output parameters; NULL and 0 while they have not
+ * arrived. The buffer is valid until the connection is changed or freed.
+ *
+ * If `conn` or either output parameter is NULL, both output values are unchanged.
+ */
+void rustls_quic_connection_get_peer_transport_parameters(const struct rustls_quic_connection *conn,
+                                                          const uint8_t **params_out,
+                                                          size_t *params_out_len);
+
+/**
+ * Free a `rustls_quic_connection`. Calling with NULL is fine.
+ */
+void rustls_quic_connection_free(struct rustls_quic_connection *conn);
 
 /**
  * Return the length of the outer slice. If the input pointer is NULL,
