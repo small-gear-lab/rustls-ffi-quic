@@ -68,7 +68,7 @@ impl CryptoProviderBuilder {
 /// `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER` if no default provider has been registered.
 ///
 /// The caller owns the returned `rustls_crypto_provider_builder` and must free it using
-/// `rustls_crypto_provider_builder_free`.
+/// `rustlsq_crypto_provider_builder_free`.
 ///
 /// On error, `builder_out` is unchanged.
 ///
@@ -78,18 +78,18 @@ impl CryptoProviderBuilder {
 /// * Either:
 ///   * Use the default `aws-lc-rs` or `*ring*` provider that rustls-ffi is built with based on
 ///     the `CRYPTO_PROVIDER` build variable.
-///   * Call `rustls_crypto_provider_builder_new_with_base` with the desired provider, and
+///   * Call `rustlsq_crypto_provider_builder_new_with_base` with the desired provider, and
 ///     then install it as the process default with
-///     `rustls_crypto_provider_builder_build_as_default`.
+///     `rustlsq_crypto_provider_builder_build_as_default`.
 /// * Afterward, as required for customization:
-///   * Use `rustls_crypto_provider_builder_new_from_default` to get a builder backed by the
+///   * Use `rustlsq_crypto_provider_builder_new_from_default` to get a builder backed by the
 ///     default crypto provider.
-///   * Use `rustls_crypto_provider_builder_set_cipher_suites` to customize the supported
+///   * Use `rustlsq_crypto_provider_builder_set_cipher_suites` to customize the supported
 ///     ciphersuites.
-///   * Use `rustls_crypto_provider_builder_build` to build a customized provider.
+///   * Use `rustlsq_crypto_provider_builder_build` to build a customized provider.
 ///   * Provide that customized provider to client or server configuration builders.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_builder_new_from_default(
+pub extern "C" fn rustlsq_crypto_provider_builder_new_from_default(
     builder_out: *mut *mut rustls_crypto_provider_builder,
 ) -> rustls_result {
     ffi_panic_boundary! {
@@ -116,7 +116,7 @@ pub extern "C" fn rustls_crypto_provider_builder_new_from_default(
 /// as the base crypto provider to be customized.
 ///
 /// The caller owns the returned `rustls_crypto_provider_builder` and must free it using
-/// `rustls_crypto_provider_builder_free`.
+/// `rustlsq_crypto_provider_builder_free`.
 ///
 /// This function does not take ownership of `base`. The builder retains its own
 /// reference.
@@ -125,19 +125,19 @@ pub extern "C" fn rustls_crypto_provider_builder_new_from_default(
 /// or for constructing a custom crypto provider for a specific connection. A typical
 /// workflow could be to:
 ///
-/// * Call `rustls_crypto_provider_builder_new_with_base` with a custom provider
+/// * Call `rustlsq_crypto_provider_builder_new_with_base` with a custom provider
 /// * Install the custom provider as the process-wide default with
-///   `rustls_crypto_provider_builder_build_as_default`.
+///   `rustlsq_crypto_provider_builder_build_as_default`.
 ///
 /// Or, for per-connection customization:
 ///
-/// * Call `rustls_crypto_provider_builder_new_with_base` with a custom provider
-/// * Use `rustls_crypto_provider_builder_set_cipher_suites` to customize the supported
+/// * Call `rustlsq_crypto_provider_builder_new_with_base` with a custom provider
+/// * Use `rustlsq_crypto_provider_builder_set_cipher_suites` to customize the supported
 ///   ciphersuites.
-/// * Use `rustls_crypto_provider_builder_build` to build a customized provider.
+/// * Use `rustlsq_crypto_provider_builder_build` to build a customized provider.
 /// * Provide that customized provider to client or server configuration builders.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_builder_new_with_base(
+pub extern "C" fn rustlsq_crypto_provider_builder_new_with_base(
     base: *const rustls_crypto_provider,
 ) -> *mut rustls_crypto_provider_builder {
     ffi_panic_boundary! {
@@ -153,7 +153,7 @@ pub extern "C" fn rustls_crypto_provider_builder_new_with_base(
 /// Returns an error if the builder has already been built. Overwrites any previously
 /// set ciphersuites.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_builder_set_cipher_suites(
+pub extern "C" fn rustlsq_crypto_provider_builder_set_cipher_suites(
     builder: *mut rustls_crypto_provider_builder,
     cipher_suites: *const *const rustls_supported_ciphersuite,
     cipher_suites_len: size_t,
@@ -182,13 +182,13 @@ pub extern "C" fn rustls_crypto_provider_builder_set_cipher_suites(
 /// builder has already been built.
 ///
 /// The `rustls_crypto_provider_builder` builder is consumed and should not be used
-/// for further calls, except to `rustls_crypto_provider_builder_free`. The caller must
+/// for further calls, except to `rustlsq_crypto_provider_builder_free`. The caller must
 /// still free the builder after a successful build.
 ///
 /// On `RUSTLS_RESULT_OK`, `provider_out` receives a provider owned by the caller, which must
-/// eventually be freed with `rustls_crypto_provider_free`. On error, `provider_out` is unchanged.
+/// eventually be freed with `rustlsq_crypto_provider_free`. On error, `provider_out` is unchanged.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_builder_build(
+pub extern "C" fn rustlsq_crypto_provider_builder_build(
     builder: *mut rustls_crypto_provider_builder,
     provider_out: *mut *const rustls_crypto_provider,
 ) -> rustls_result {
@@ -205,16 +205,16 @@ pub extern "C" fn rustls_crypto_provider_builder_build(
 /// Builds a `rustls_crypto_provider` from the builder and sets it as the
 /// process-wide default crypto provider.
 ///
-/// Afterward, the default provider can be retrieved using `rustls_crypto_provider_default`.
+/// Afterward, the default provider can be retrieved using `rustlsq_crypto_provider_default`.
 ///
 /// This can only be done once per process, and will return an error if a
 /// default provider has already been set, or if the builder has already been built.
 ///
 /// The `rustls_crypto_provider_builder` builder is consumed and should not be used
-/// for further calls, except to `rustls_crypto_provider_builder_free`. The caller must
+/// for further calls, except to `rustlsq_crypto_provider_builder_free`. The caller must
 /// still free the builder after a successful build.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_builder_build_as_default(
+pub extern "C" fn rustlsq_crypto_provider_builder_build_as_default(
     builder: *mut rustls_crypto_provider_builder,
 ) -> rustls_result {
     let builder = try_mut_from_ptr!(builder);
@@ -229,7 +229,7 @@ pub extern "C" fn rustls_crypto_provider_builder_build_as_default(
 /// Calling with `NULL` is fine.
 /// Must not be called twice with the same value.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_builder_free(
+pub extern "C" fn rustlsq_crypto_provider_builder_free(
     builder: *mut rustls_crypto_provider_builder,
 ) {
     ffi_panic_boundary! {
@@ -240,10 +240,10 @@ pub extern "C" fn rustls_crypto_provider_builder_free(
 /// Return the `rustls_crypto_provider` backed by the `*ring*` cryptography library.
 ///
 /// The caller owns the returned `rustls_crypto_provider` and must free it using
-/// `rustls_crypto_provider_free`.
+/// `rustlsq_crypto_provider_free`.
 #[no_mangle]
 #[cfg(feature = "ring")]
-pub extern "C" fn rustls_ring_crypto_provider() -> *const rustls_crypto_provider {
+pub extern "C" fn rustlsq_ring_crypto_provider() -> *const rustls_crypto_provider {
     ffi_panic_boundary! {
         Arc::into_raw(Arc::new(ring::default_provider())) as *const rustls_crypto_provider
     }
@@ -252,10 +252,10 @@ pub extern "C" fn rustls_ring_crypto_provider() -> *const rustls_crypto_provider
 /// Return the `rustls_crypto_provider` backed by the `aws-lc-rs` cryptography library.
 ///
 /// The caller owns the returned `rustls_crypto_provider` and must free it using
-/// `rustls_crypto_provider_free`.
+/// `rustlsq_crypto_provider_free`.
 #[no_mangle]
 #[cfg(feature = "aws-lc-rs")]
-pub extern "C" fn rustls_aws_lc_rs_crypto_provider() -> *const rustls_crypto_provider {
+pub extern "C" fn rustlsq_aws_lc_rs_crypto_provider() -> *const rustls_crypto_provider {
     ffi_panic_boundary! {
         Arc::into_raw(Arc::new(aws_lc_rs::default_provider())) as *const rustls_crypto_provider
     }
@@ -269,12 +269,12 @@ pub extern "C" fn rustls_aws_lc_rs_crypto_provider() -> *const rustls_crypto_pro
 /// See the upstream [rustls FIPS documentation][FIPS] for more information.
 ///
 /// The caller owns the returned `rustls_crypto_provider` and must free it using
-/// `rustls_crypto_provider_free`.
+/// `rustlsq_crypto_provider_free`.
 ///
 /// [FIPS]: https://docs.rs/rustls/latest/rustls/manual/_06_fips/index.html
 #[no_mangle]
 #[cfg(feature = "fips")]
-pub extern "C" fn rustls_default_fips_provider() -> *const rustls_crypto_provider {
+pub extern "C" fn rustlsq_default_fips_provider() -> *const rustls_crypto_provider {
     ffi_panic_boundary! {
         Arc::into_raw(Arc::new(rustls::crypto::default_fips_provider()))
             as *const rustls_crypto_provider
@@ -284,12 +284,12 @@ pub extern "C" fn rustls_default_fips_provider() -> *const rustls_crypto_provide
 /// Retrieve a pointer to the process default `rustls_crypto_provider`.
 ///
 /// This may return `NULL` if no process default provider has been set using
-/// `rustls_crypto_provider_builder_build_as_default`.
+/// `rustlsq_crypto_provider_builder_build_as_default`.
 ///
 /// The caller owns the returned `rustls_crypto_provider` and must free it with
-/// `rustls_crypto_provider_free`.
+/// `rustlsq_crypto_provider_free`.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_default() -> *const rustls_crypto_provider {
+pub extern "C" fn rustlsq_crypto_provider_default() -> *const rustls_crypto_provider {
     ffi_panic_boundary! {
         match CryptoProvider::get_default() {
             Some(provider) => Arc::into_raw(provider.clone()) as *const rustls_crypto_provider,
@@ -311,12 +311,12 @@ impl Castable for rustls_crypto_provider {
 
 /// Returns the number of cipher suites the `rustls_crypto_provider` supports.
 ///
-/// Valid indices for `rustls_crypto_provider_ciphersuites_get` range from 0 (inclusive) to the
+/// Valid indices for `rustlsq_crypto_provider_ciphersuites_get` range from 0 (inclusive) to the
 /// returned length (exclusive).
 ///
 /// This function will return 0 if the `provider` is NULL.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_ciphersuites_len(
+pub extern "C" fn rustlsq_crypto_provider_ciphersuites_len(
     provider: *const rustls_crypto_provider,
 ) -> usize {
     ffi_panic_boundary! {
@@ -327,13 +327,13 @@ pub extern "C" fn rustls_crypto_provider_ciphersuites_len(
 /// Retrieve a pointer to a supported cipher suite of the `rustls_crypto_provider`.
 ///
 /// This function will return NULL if the `provider` is NULL, or if the index is out of bounds
-/// with respect to `rustls_crypto_provider_ciphersuites_len`.
+/// with respect to `rustlsq_crypto_provider_ciphersuites_len`.
 ///
 /// The lifetime of the returned `rustls_supported_ciphersuite` is equal to the lifetime of the
 /// `provider` and should not be used after the `provider` is freed. The returned pointer is
 /// borrowed and must not be freed.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_ciphersuites_get(
+pub extern "C" fn rustlsq_crypto_provider_ciphersuites_get(
     provider: *const rustls_crypto_provider,
     index: usize,
 ) -> *const rustls_supported_ciphersuite {
@@ -354,12 +354,12 @@ pub extern "C" fn rustls_crypto_provider_ciphersuites_get(
 ///
 /// When this function returns `RUSTLS_RESULT_OK`, a pointer to a `rustls_signing_key`
 /// is written to `signing_key_out`. The caller owns the returned `rustls_signing_key`
-/// and must free it with `rustls_signing_key_free`.
+/// and must free it with `rustlsq_signing_key_free`.
 ///
 /// The function copies the private key data and does not retain `private_key`. On error,
 /// `signing_key_out` is unchanged.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_load_key(
+pub extern "C" fn rustlsq_crypto_provider_load_key(
     provider: *const rustls_crypto_provider,
     private_key: *const u8,
     private_key_len: size_t,
@@ -392,7 +392,7 @@ pub extern "C" fn rustls_crypto_provider_load_key(
 ///
 /// Returns `RUSTLS_RESULT_OK` on success, or `RUSTLS_RESULT_GET_RANDOM_FAILED` on failure.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_random(
+pub extern "C" fn rustlsq_crypto_provider_random(
     provider: *const rustls_crypto_provider,
     buff: *mut u8,
     len: size_t,
@@ -412,10 +412,10 @@ pub extern "C" fn rustls_crypto_provider_random(
 ///
 /// This covers only the cryptographic parts of FIPS approval. There are also
 /// TLS protocol-level recommendations made by NIST. You should prefer to call
-/// `rustls_client_config_fips` or `rustls_server_config_fips` which take these
+/// `rustlsq_client_config_fips` or `rustlsq_server_config_fips` which take these
 /// into account.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_fips(provider: *const rustls_crypto_provider) -> bool {
+pub extern "C" fn rustlsq_crypto_provider_fips(provider: *const rustls_crypto_provider) -> bool {
     ffi_panic_boundary! {
         try_ref_from_ptr!(provider).fips()
     }
@@ -426,7 +426,7 @@ pub extern "C" fn rustls_crypto_provider_fips(provider: *const rustls_crypto_pro
 /// Calling with `NULL` is fine.
 /// Must not be called twice with the same value.
 #[no_mangle]
-pub extern "C" fn rustls_crypto_provider_free(provider: *const rustls_crypto_provider) {
+pub extern "C" fn rustlsq_crypto_provider_free(provider: *const rustls_crypto_provider) {
     ffi_panic_boundary! {
         free_arc(provider);
     }
@@ -434,12 +434,12 @@ pub extern "C" fn rustls_crypto_provider_free(provider: *const rustls_crypto_pro
 
 /// Returns the number of cipher suites the default process-wide crypto provider supports.
 ///
-/// Valid indices for `rustls_default_crypto_provider_ciphersuites_get` range from 0 (inclusive)
+/// Valid indices for `rustlsq_default_crypto_provider_ciphersuites_get` range from 0 (inclusive)
 /// to the returned length (exclusive).
 ///
 /// This function will return 0 if no process-wide default `rustls_crypto_provider` is available.
 #[no_mangle]
-pub extern "C" fn rustls_default_crypto_provider_ciphersuites_len() -> usize {
+pub extern "C" fn rustlsq_default_crypto_provider_ciphersuites_len() -> usize {
     ffi_panic_boundary! {
         match get_default_or_install_from_crate_features() {
             Some(provider) => provider.cipher_suites.len(),
@@ -451,13 +451,13 @@ pub extern "C" fn rustls_default_crypto_provider_ciphersuites_len() -> usize {
 /// Retrieve a pointer to a supported cipher suite of the default process-wide crypto provider.
 ///
 /// This function returns NULL if no process-wide default provider is available or if `index` is
-/// out of bounds with respect to `rustls_default_crypto_provider_ciphersuites_len`.
+/// out of bounds with respect to `rustlsq_default_crypto_provider_ciphersuites_len`.
 ///
 /// The lifetime of the returned `rustls_supported_ciphersuite` is static, as the process-wide
 /// default provider lives for as long as the process. The returned pointer is borrowed and must
 /// not be freed.
 #[no_mangle]
-pub extern "C" fn rustls_default_crypto_provider_ciphersuites_get(
+pub extern "C" fn rustlsq_default_crypto_provider_ciphersuites_get(
     index: usize,
 ) -> *const rustls_supported_ciphersuite {
     ffi_panic_boundary! {
@@ -481,7 +481,7 @@ pub extern "C" fn rustls_default_crypto_provider_ciphersuites_get(
 /// Returns `RUSTLS_RESULT_OK` on success, and one of `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER`
 /// or `RUSTLS_RESULT_GET_RANDOM_FAILED` on failure.
 #[no_mangle]
-pub extern "C" fn rustls_default_crypto_provider_random(
+pub extern "C" fn rustlsq_default_crypto_provider_random(
     buff: *mut u8,
     len: size_t,
 ) -> rustls_result {
@@ -497,25 +497,25 @@ pub extern "C" fn rustls_default_crypto_provider_random(
 }
 
 /// The length in bytes of a SHA-256 digest, the size of the buffer that
-/// `rustls_sha256_context_finish` writes.
+/// `rustlsq_sha256_context_finish` writes.
 pub const RUSTLS_SHA256_DIGEST_LEN: size_t = 32;
 
-/// An incremental SHA-256 computation, made by `rustls_default_crypto_provider_sha256_start`.
+/// An incremental SHA-256 computation, made by `rustlsq_default_crypto_provider_sha256_start`.
 pub struct rustls_sha256_context {
     _private: [u8; 0],
 }
 
 impl Castable for rustls_sha256_context {
     type Ownership = OwnershipBox;
-    // `None` once `rustls_sha256_context_finish` has taken the computation.
+    // `None` once `rustlsq_sha256_context_finish` has taken the computation.
     type RustType = Option<Box<dyn HashContext>>;
 }
 
 /// Start a SHA-256 computation with the hash of the process-wide default crypto provider.
 ///
 /// When this function returns `RUSTLS_RESULT_OK`, a pointer to the `rustls_sha256_context` is
-/// written to `ctx_out`. Feed it with `rustls_sha256_context_update`, get the digest with
-/// `rustls_sha256_context_finish`, and free it with `rustls_sha256_context_free` (also after
+/// written to `ctx_out`. Feed it with `rustlsq_sha256_context_update`, get the digest with
+/// `rustlsq_sha256_context_finish`, and free it with `rustlsq_sha256_context_free` (also after
 /// `finish`, and when the computation is given up).
 ///
 /// Returns `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER` when there is no default provider, and
@@ -525,7 +525,7 @@ impl Castable for rustls_sha256_context {
 /// rustls-ffi has no call for a hash by itself: this uses the hash of the TLS 1.3 cipher suites
 /// of the provider.
 #[no_mangle]
-pub extern "C" fn rustls_default_crypto_provider_sha256_start(
+pub extern "C" fn rustlsq_default_crypto_provider_sha256_start(
     ctx_out: *mut *mut rustls_sha256_context,
 ) -> rustls_result {
     ffi_panic_boundary! {
@@ -550,9 +550,9 @@ pub extern "C" fn rustls_default_crypto_provider_sha256_start(
 /// Add the `len` bytes at `input` to the computation.
 ///
 /// `input` must not be `NULL`, also when `len` is 0. Returns `RUSTLS_RESULT_NULL_PARAMETER` for a
-/// `NULL` argument, and `RUSTLS_RESULT_ALREADY_USED` after `rustls_sha256_context_finish`.
+/// `NULL` argument, and `RUSTLS_RESULT_ALREADY_USED` after `rustlsq_sha256_context_finish`.
 #[no_mangle]
-pub extern "C" fn rustls_sha256_context_update(
+pub extern "C" fn rustlsq_sha256_context_update(
     ctx: *mut rustls_sha256_context,
     input: *const u8,
     len: size_t,
@@ -577,7 +577,7 @@ pub extern "C" fn rustls_sha256_context_update(
 /// Returns `RUSTLS_RESULT_NULL_PARAMETER` for a `NULL` argument, and
 /// `RUSTLS_RESULT_ALREADY_USED` when called twice.
 #[no_mangle]
-pub extern "C" fn rustls_sha256_context_finish(
+pub extern "C" fn rustlsq_sha256_context_finish(
     ctx: *mut rustls_sha256_context,
     out: *mut u8,
 ) -> rustls_result {
@@ -595,7 +595,7 @@ pub extern "C" fn rustls_sha256_context_finish(
 /// Calling with `NULL` is fine.
 /// Must not be called twice with the same value.
 #[no_mangle]
-pub extern "C" fn rustls_sha256_context_free(ctx: *mut rustls_sha256_context) {
+pub extern "C" fn rustlsq_sha256_context_free(ctx: *mut rustls_sha256_context) {
     ffi_panic_boundary! {
         free_box(ctx);
     }
@@ -618,7 +618,7 @@ impl rustls_signing_key {
     /// Frees the `rustls_signing_key`. This is safe to call with a `NULL` argument, but
     /// must not be called twice with the same value.
     #[no_mangle]
-    pub extern "C" fn rustls_signing_key_free(signing_key: *mut rustls_signing_key) {
+    pub extern "C" fn rustlsq_signing_key_free(signing_key: *mut rustls_signing_key) {
         ffi_panic_boundary! {
             free_box(signing_key);
         }
@@ -627,8 +627,8 @@ impl rustls_signing_key {
 
 /// A collection of supported Hybrid Public Key Encryption (HPKE) suites.
 ///
-/// `rustls_hpke` can be provided to `rustls_client_config_builder_enable_ech` and
-/// `rustls_client_config_builder_enable_ech_grease()` to customize a
+/// `rustls_hpke` can be provided to `rustlsq_client_config_builder_enable_ech` and
+/// `rustlsq_client_config_builder_enable_ech_grease()` to customize a
 /// `rustls_client_config_builder` to use Encrypted Client Hello (ECH).
 pub struct rustls_hpke {
     _private: [u8; 0],
@@ -686,7 +686,7 @@ static AWS_LC_RS_HPKE: &Hpke = &Hpke {
 /// The returned pointer has a static lifetime equal to that of the program and does not
 /// need to be freed.
 #[no_mangle]
-pub extern "C" fn rustls_supported_hpke() -> *const rustls_hpke {
+pub extern "C" fn rustlsq_supported_hpke() -> *const rustls_hpke {
     ffi_panic_boundary! {
         #[cfg(feature = "aws-lc-rs")]
         {
@@ -744,22 +744,22 @@ mod tests {
     /// Simple smoketest of CSRNG fill with specific provider.
     #[test]
     fn random_data() {
-        let provider = rustls_crypto_provider_default();
+        let provider = rustlsq_crypto_provider_default();
         assert!(!provider.is_null());
 
         // NULL buffer should return an error.
-        let result = rustls_crypto_provider_random(provider, ptr::null_mut(), 1337);
+        let result = rustlsq_crypto_provider_random(provider, ptr::null_mut(), 1337);
         assert_eq!(result, rustls_result::NullParameter);
 
         let mut buff = vec![0; 32];
 
         // NULL provider should return an error and not touch buff.
-        let result = rustls_crypto_provider_random(ptr::null(), buff.as_mut_ptr(), buff.len());
+        let result = rustlsq_crypto_provider_random(ptr::null(), buff.as_mut_ptr(), buff.len());
         assert_eq!(buff, vec![0; 32]);
         assert_eq!(result, rustls_result::NullParameter);
 
         // Proper parameters should return OK and overwrite the buffer.
-        let result = rustls_crypto_provider_random(provider, buff.as_mut_ptr(), buff.len());
+        let result = rustlsq_crypto_provider_random(provider, buff.as_mut_ptr(), buff.len());
         assert_eq!(result, rustls_result::Ok);
         assert_ne!(buff, vec![0; 32]);
     }
@@ -768,13 +768,13 @@ mod tests {
     #[test]
     fn default_random_data() {
         // NULL buffer should return an error.
-        let result = rustls_default_crypto_provider_random(ptr::null_mut(), 1337);
+        let result = rustlsq_default_crypto_provider_random(ptr::null_mut(), 1337);
         assert_eq!(result, rustls_result::NullParameter);
 
         let mut buff = vec![0; 32];
 
         // Proper parameters should return OK and overwrite the buffer.
-        let result = rustls_default_crypto_provider_random(buff.as_mut_ptr(), buff.len());
+        let result = rustlsq_default_crypto_provider_random(buff.as_mut_ptr(), buff.len());
         assert_eq!(result, rustls_result::Ok);
         assert_ne!(buff, vec![0; 32]);
     }
@@ -783,30 +783,30 @@ mod tests {
     fn sha256_hex(chunks: &[&[u8]]) -> String {
         let mut ctx = ptr::null_mut();
         assert_eq!(
-            rustls_default_crypto_provider_sha256_start(&mut ctx),
+            rustlsq_default_crypto_provider_sha256_start(&mut ctx),
             rustls_result::Ok
         );
         assert!(!ctx.is_null());
         for chunk in chunks {
             // An empty slice still needs a non-NULL pointer.
-            let result = rustls_sha256_context_update(ctx, chunk.as_ptr(), chunk.len());
+            let result = rustlsq_sha256_context_update(ctx, chunk.as_ptr(), chunk.len());
             assert_eq!(result, rustls_result::Ok);
         }
         let mut out = [0u8; 32];
         assert_eq!(
-            rustls_sha256_context_finish(ctx, out.as_mut_ptr()),
+            rustlsq_sha256_context_finish(ctx, out.as_mut_ptr()),
             rustls_result::Ok
         );
         // The computation is over, but the context is still there to be freed.
         assert_eq!(
-            rustls_sha256_context_update(ctx, b"x".as_ptr(), 1),
+            rustlsq_sha256_context_update(ctx, b"x".as_ptr(), 1),
             rustls_result::AlreadyUsed
         );
         assert_eq!(
-            rustls_sha256_context_finish(ctx, out.as_mut_ptr()),
+            rustlsq_sha256_context_finish(ctx, out.as_mut_ptr()),
             rustls_result::AlreadyUsed
         );
-        rustls_sha256_context_free(ctx);
+        rustlsq_sha256_context_free(ctx);
         out.iter().map(|b| format!("{b:02x}")).collect()
     }
 
@@ -837,45 +837,45 @@ mod tests {
     #[test]
     fn sha256_null_parameters() {
         assert_eq!(
-            rustls_default_crypto_provider_sha256_start(ptr::null_mut()),
+            rustlsq_default_crypto_provider_sha256_start(ptr::null_mut()),
             rustls_result::NullParameter
         );
         let mut ctx = ptr::null_mut();
         assert_eq!(
-            rustls_default_crypto_provider_sha256_start(&mut ctx),
+            rustlsq_default_crypto_provider_sha256_start(&mut ctx),
             rustls_result::Ok
         );
         let mut out = [0u8; 32];
         assert_eq!(
-            rustls_sha256_context_update(ptr::null_mut(), b"a".as_ptr(), 1),
+            rustlsq_sha256_context_update(ptr::null_mut(), b"a".as_ptr(), 1),
             rustls_result::NullParameter
         );
         assert_eq!(
-            rustls_sha256_context_update(ctx, ptr::null(), 1),
+            rustlsq_sha256_context_update(ctx, ptr::null(), 1),
             rustls_result::NullParameter
         );
         assert_eq!(
-            rustls_sha256_context_finish(ctx, ptr::null_mut()),
+            rustlsq_sha256_context_finish(ctx, ptr::null_mut()),
             rustls_result::NullParameter
         );
         assert_eq!(
-            rustls_sha256_context_finish(ptr::null_mut(), out.as_mut_ptr()),
+            rustlsq_sha256_context_finish(ptr::null_mut(), out.as_mut_ptr()),
             rustls_result::NullParameter
         );
         assert_eq!(out, [0; 32]);
         // A computation that is given up is freed without a finish; NULL is fine too.
-        rustls_sha256_context_free(ctx);
-        rustls_sha256_context_free(ptr::null_mut());
+        rustlsq_sha256_context_free(ctx);
+        rustlsq_sha256_context_free(ptr::null_mut());
     }
 
     #[test]
     #[cfg(feature = "aws-lc-rs")]
     fn test_hpke_aws_lc_rs() {
-        let provider = rustls_crypto_provider_default();
+        let provider = rustlsq_crypto_provider_default();
         assert!(!provider.is_null());
         let provider = try_clone_arc!(provider);
 
-        let hpke = rustls_supported_hpke();
+        let hpke = rustlsq_supported_hpke();
         assert!(!hpke.is_null());
 
         let hpke = try_ref_from_ptr!(hpke);
@@ -889,6 +889,6 @@ mod tests {
     #[test]
     #[cfg(not(feature = "aws-lc-rs"))]
     fn test_hpke_not_aws_lc_rs() {
-        assert!(rustls_supported_hpke().is_null());
+        assert!(rustlsq_supported_hpke().is_null());
     }
 }
