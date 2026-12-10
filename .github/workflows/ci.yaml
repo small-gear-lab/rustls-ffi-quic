@@ -1,0 +1,37 @@
+name: ci
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [quic, renamed]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: quic - rustfmt (upstream's CI checks it; renamed has longer names and is not formatted again)
+        if: github.ref_name != 'renamed'
+        run: cargo fmt --check
+      - name: Tests (aws-lc-rs, which Encrypted Client Hello and the QUIC test need)
+        run: cargo test --locked --features aws-lc-rs
+      - name: The header is what cbindgen makes of the sources
+        run: |
+          cargo install cbindgen --locked
+          cd librustls
+          cbindgen --output src/rustls.h
+          git diff --exit-code src/rustls.h
+      - name: renamed - the exported functions all have the prefix of this library
+        if: github.ref_name == 'renamed'
+        run: python3 downstream/rename-symbols.py --check
+      - name: quic - the renaming applies, and the renamed tree passes the tests
+        if: github.ref_name != 'renamed'
+        run: |
+          python3 downstream/rename-symbols.py
+          (cd librustls && cbindgen --output src/rustls.h)
+          python3 downstream/rename-symbols.py --check
+          cargo test --locked --features aws-lc-rs
