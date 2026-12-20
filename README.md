@@ -13,7 +13,8 @@ exercised, client connections only.
 ## What is different from rustls-ffi
 
 - **The QUIC API**, in `librustls/src/quic.rs` (`rustlsq_quic_*` in the library): the caller feeds the handshake bytes
-  of the CRYPTO frames to `read_hs`, takes what to send from `write_hs`, and gets the traffic secrets of each level,
+  of the CRYPTO frames to `read_hs` with the encryption level they arrived at, takes what to send from `write_hs`, and
+  gets the traffic secrets of each level,
   which Rustls only shows through its key log.
 - **On `renamed`, the exported functions are named `rustlsq_*`** (and not `rustls_*`), so that the library can be loaded in the
   same process as rustls-ffi without the two answering for each other. The library is `librustls_quic`, the pkg-config

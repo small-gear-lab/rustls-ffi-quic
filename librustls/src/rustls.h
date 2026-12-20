@@ -44,6 +44,17 @@
 #define RUSTLS_QUIC_VERSION_V1_DRAFT 29
 
 /**
+ * The encryption level (the packet number space) that handshake bytes given to
+ * `rustls_quic_connection_read_hs` arrived at. 0-RTT and 1-RTT are one space,
+ * `RUSTLS_QUIC_LEVEL_APPLICATION`.
+ */
+#define RUSTLS_QUIC_LEVEL_INITIAL 0
+
+#define RUSTLS_QUIC_LEVEL_HANDSHAKE 1
+
+#define RUSTLS_QUIC_LEVEL_APPLICATION 2
+
+/**
  * Which keys `rustls_quic_connection_write_hs` made available after the bytes it wrote.
  */
 #define RUSTLS_QUIC_KEYS_NONE 0
@@ -2586,10 +2597,15 @@ rustls_result rustls_quic_client_connection_new(const struct rustls_client_confi
                                                 struct rustls_quic_connection **conn_out);
 
 /**
- * Give the connection the handshake bytes that arrived in CRYPTO frames, in order, at the
- * encryption level they were received at.
+ * Give the connection the handshake bytes that arrived in CRYPTO frames, in order, with the
+ * encryption level they were received at (`RUSTLS_QUIC_LEVEL_*`).
+ *
+ * A handshake message must not span two levels: bytes of a new level while a message of the
+ * previous one is incomplete fail the handshake (`RUSTLS_RESULT_PEER_MISBEHAVED_ERROR`, with
+ * an alert to send). An unknown `level` is `RUSTLS_RESULT_INVALID_PARAMETER`.
  */
 rustls_result rustls_quic_connection_read_hs(struct rustls_quic_connection *conn,
+                                             uint32_t level,
                                              const uint8_t *data,
                                              size_t len);
 

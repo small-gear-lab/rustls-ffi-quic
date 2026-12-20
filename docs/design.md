@@ -169,7 +169,12 @@ What was open, and is settled:
   that give it have been read, which is before `write_hs` reports the keys (measured, and checked by a test);
 - the Retry integrity tag is an AEAD operation that ngtcp2 does with the primitives of the helper, not a part of
   `rustls::quic`; it is not tried against a server that sends a Retry yet;
-- `write_hs` has to be called after every `read_hs`, or the handshake bytes of two levels run together.
+- `write_hs` has to be called after every `read_hs`, or the handshake bytes of two levels run together;
+- `read_hs` takes the encryption level the bytes arrived at (`RUSTLS_QUIC_LEVEL_*`; ngtcp2 gives it to
+  `ngtcp2_crypto_read_write_crypto_data`), for `read_hs_in_space` of rustls 0.23.47 and later: a handshake message
+  that is not complete when the bytes of the next level come fails the handshake (`PeerMisbehaved`,
+  `KeyEpochWithPendingFragment`, alert unexpected_message), and a test checks it. rustls deprecated `read_hs`
+  without a level for that.
 
 ## Done, and not done yet
 

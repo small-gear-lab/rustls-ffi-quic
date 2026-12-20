@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use libc::size_t;
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::quic::{ClientConnection, KeyChange, Version};
+use rustls::quic::{ClientConnection, KeyChange, Space, Version};
 use rustls::{ClientConfig, KeyLog};
 
 use crate::certificate::rustls_certificate;
@@ -27,6 +27,13 @@ use crate::rslice::rustls_slice_bytes;
 pub const RUSTLS_QUIC_VERSION_V1: u32 = 1;
 pub const RUSTLS_QUIC_VERSION_V2: u32 = 2;
 pub const RUSTLS_QUIC_VERSION_V1_DRAFT: u32 = 0x1d;
+
+/// The encryption level (the packet number space) that handshake bytes given to
+/// `rustls_quic_connection_read_hs` arrived at. 0-RTT and 1-RTT are one space,
+/// `RUSTLS_QUIC_LEVEL_APPLICATION`.
+pub const RUSTLS_QUIC_LEVEL_INITIAL: u32 = 0;
+pub const RUSTLS_QUIC_LEVEL_HANDSHAKE: u32 = 1;
+pub const RUSTLS_QUIC_LEVEL_APPLICATION: u32 = 2;
 
 /// Which keys `rustls_quic_connection_write_hs` made available after the bytes it wrote.
 pub const RUSTLS_QUIC_KEYS_NONE: u32 = 0;
@@ -150,17 +157,28 @@ impl rustls_quic_connection {
         }
     }
 
-    /// Give the connection the handshake bytes that arrived in CRYPTO frames, in order, at the
-    /// encryption level they were received at.
+    /// Give the connection the handshake bytes that arrived in CRYPTO frames, in order, with the
+    /// encryption level they were received at (`RUSTLS_QUIC_LEVEL_*`).
+    ///
+    /// A handshake message must not span two levels: bytes of a new level while a message of the
+    /// previous one is incomplete fail the handshake (`RUSTLS_RESULT_PEER_MISBEHAVED_ERROR`, with
+    /// an alert to send). An unknown `level` is `RUSTLS_RESULT_INVALID_PARAMETER`.
     #[no_mangle]
     pub extern "C" fn rustls_quic_connection_read_hs(
         conn: *mut rustls_quic_connection,
+        level: u32,
         data: *const u8,
         len: size_t,
     ) -> rustls_result {
         ffi_panic_boundary! {
             let conn = try_mut_from_ptr!(conn);
-            match conn.conn.read_hs(try_slice!(data, len)) {
+            let space = match level {
+                RUSTLS_QUIC_LEVEL_INITIAL => Space::Initial,
+                RUSTLS_QUIC_LEVEL_HANDSHAKE => Space::Handshake,
+                RUSTLS_QUIC_LEVEL_APPLICATION => Space::ApplicationData,
+                _ => return rustls_result::InvalidParameter,
+            };
+            match conn.conn.read_hs_in_space(try_slice!(data, len), space) {
                 Ok(()) => rustls_result::Ok,
                 Err(e) => map_error(e),
             }
@@ -503,6 +521,9 @@ mod tests {
 
         let log = |s: String| events.lock().unwrap().push(s);
         let mut done = false;
+        // the levels of the bytes each side writes: a key change applies to the bytes after it
+        let mut client_space = Space::Initial;
+        let mut server_level = RUSTLS_QUIC_LEVEL_INITIAL;
         for round in 0..10 {
             // client -> server
             loop {
@@ -520,7 +541,12 @@ mod tests {
                     "round {round}: client write_hs -> {n} bytes, keys {keys}"
                 ));
                 if n > 0 {
-                    server.read_hs(&out[..n]).unwrap();
+                    server.read_hs_in_space(&out[..n], client_space).unwrap();
+                }
+                match keys {
+                    RUSTLS_QUIC_KEYS_HANDSHAKE => client_space = Space::Handshake,
+                    RUSTLS_QUIC_KEYS_ONE_RTT => client_space = Space::ApplicationData,
+                    _ => {}
                 }
                 if n == 0 && keys == 0 {
                     break;
@@ -541,14 +567,20 @@ mod tests {
                 if !buf.is_empty() {
                     let r = rustls_quic_connection::rustls_quic_connection_read_hs(
                         conn,
+                        server_level,
                         buf.as_ptr(),
                         buf.len(),
                     );
                     log(format!(
-                        "round {round}: client read_hs({} bytes) -> {r:?}",
+                        "round {round}: client read_hs(level {server_level}, {} bytes) -> {r:?}",
                         buf.len()
                     ));
                     assert_eq!(r, rustls_result::Ok);
+                }
+                match kc {
+                    Some(KeyChange::Handshake { .. }) => server_level = RUSTLS_QUIC_LEVEL_HANDSHAKE,
+                    Some(KeyChange::OneRtt { .. }) => server_level = RUSTLS_QUIC_LEVEL_APPLICATION,
+                    None => {}
                 }
             }
             // one more round once the client is done reading: it still has its Finished to send
@@ -628,6 +660,107 @@ mod tests {
         let suite = rustls_quic_connection::rustls_quic_connection_get_negotiated_ciphersuite(conn);
         println!("cipher suite 0x{suite:04x}");
         assert!((0x1301..=0x1303).contains(&suite));
+        rustls_quic_connection::rustls_quic_connection_free(conn);
+    }
+
+    /// A handshake message that is not complete when the bytes of the next level come fails the
+    /// handshake, and an unknown level is refused.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn read_hs_checks_the_level() {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut roots = RootCertStore::empty();
+        for c in CertificateDer::pem_file_iter(dir("minica.pem")).unwrap() {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let client_config = ClientConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let config: *const rustls_client_config = to_arc_const_ptr(client_config);
+        let certs = CertificateDer::pem_file_iter(dir("localhost/cert.pem"))
+            .unwrap()
+            .map(|c| c.unwrap())
+            .collect::<Vec<_>>();
+        let key = PrivateKeyDer::from_pem_file(dir("localhost/key.pem")).unwrap();
+        let mut server_config = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        server_config.alpn_protocols = vec![b"h3".to_vec()];
+        let mut server = ServerConnection::new(
+            Arc::new(server_config),
+            Version::V1,
+            b"server-params".to_vec(),
+        )
+        .unwrap();
+
+        let name = CString::new("localhost").unwrap();
+        let alpn_bytes = b"h3";
+        let alpn = [rustls_slice_bytes::from(&alpn_bytes[..])];
+        let mut conn: *mut rustls_quic_connection = null_mut();
+        let r = rustls_quic_connection::rustls_quic_client_connection_new(
+            config,
+            RUSTLS_QUIC_VERSION_V1,
+            name.as_ptr(),
+            alpn.as_ptr(),
+            1,
+            b"client-params".as_ptr(),
+            13,
+            &mut conn,
+        );
+        assert_eq!(r, rustls_result::Ok);
+
+        // the ClientHello, at the Initial level
+        let mut out = vec![0u8; 16384];
+        let (mut n, mut keys) = (0usize, 0u32);
+        let r = rustls_quic_connection::rustls_quic_connection_write_hs(
+            conn,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut n,
+            &mut keys,
+        );
+        assert_eq!(r, rustls_result::Ok);
+        server.read_hs_in_space(&out[..n], Space::Initial).unwrap();
+
+        // the ServerHello, at the Initial level: the first bytes at that level, the last one at the
+        // Handshake level
+        let mut hello = Vec::new();
+        assert!(server.write_hs(&mut hello).is_some());
+        assert!(hello.len() > 1);
+        assert_eq!(
+            rustls_quic_connection::rustls_quic_connection_read_hs(conn, 3, hello.as_ptr(), 1),
+            rustls_result::InvalidParameter
+        );
+        let (head, last) = hello.split_at(hello.len() - 1);
+        assert_eq!(
+            rustls_quic_connection::rustls_quic_connection_read_hs(
+                conn,
+                RUSTLS_QUIC_LEVEL_INITIAL,
+                head.as_ptr(),
+                head.len()
+            ),
+            rustls_result::Ok
+        );
+        assert_eq!(
+            rustls_quic_connection::rustls_quic_connection_read_hs(
+                conn,
+                RUSTLS_QUIC_LEVEL_HANDSHAKE,
+                last.as_ptr(),
+                last.len()
+            ),
+            rustls_result::PeerMisbehavedError
+        );
+        let mut alert = 0u8;
+        assert_eq!(
+            rustls_quic_connection::rustls_quic_connection_get_alert(conn, &mut alert),
+            rustls_result::Ok
+        );
+        assert_eq!(alert, 10); // unexpected_message
         rustls_quic_connection::rustls_quic_connection_free(conn);
     }
 }
