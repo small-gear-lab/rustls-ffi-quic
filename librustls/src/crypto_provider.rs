@@ -495,7 +495,7 @@ pub extern "C" fn rustls_default_crypto_provider_random(
 /// `rustls_sha256_context_finish` writes.
 pub const RUSTLS_SHA256_DIGEST_LEN: size_t = 32;
 
-/// An incremental SHA-256 computation, made by `rustls_default_crypto_provider_sha256_start`.
+/// An incremental SHA-256 computation, made by `rustls_crypto_provider_sha256_start`.
 pub struct rustls_sha256_context {
     _private: [u8; 0],
 }
@@ -506,19 +506,37 @@ impl Castable for rustls_sha256_context {
     type RustType = Option<Box<dyn HashContext>>;
 }
 
-/// Start a SHA-256 computation with the hash of the process-wide default crypto provider.
+/// Start a SHA-256 computation with the hash of `provider`.
 ///
 /// When this function returns `RUSTLS_RESULT_OK`, a pointer to the `rustls_sha256_context` is
 /// written to `ctx_out`. Feed it with `rustls_sha256_context_update`, get the digest with
 /// `rustls_sha256_context_finish`, and free it with `rustls_sha256_context_free` (also after
-/// `finish`, and when the computation is given up).
+/// `finish`, and when the computation is given up). The context does not keep `provider`: it can
+/// be freed once this function has returned.
 ///
-/// Returns `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER` when there is no default provider, and
-/// `RUSTLS_RESULT_GENERAL` when the provider has no SHA-256 (it has one in the TLS 1.3 cipher
-/// suites of the `aws-lc-rs` and `ring` providers). On error, `ctx_out` is unchanged.
+/// Returns `RUSTLS_RESULT_NULL_PARAMETER` for a `NULL` argument, and `RUSTLS_RESULT_GENERAL` when
+/// the provider has no SHA-256 (it has one in the TLS 1.3 cipher suites of the `aws-lc-rs` and
+/// `ring` providers). On error, `ctx_out` is unchanged.
 ///
 /// rustls-ffi has no call for a hash by itself: this uses the hash of the TLS 1.3 cipher suites
 /// of the provider.
+#[no_mangle]
+pub extern "C" fn rustls_crypto_provider_sha256_start(
+    provider: *const rustls_crypto_provider,
+    ctx_out: *mut *mut rustls_sha256_context,
+) -> rustls_result {
+    ffi_panic_boundary! {
+        let provider = try_clone_arc!(provider);
+        let ctx_out = try_mut_from_ptr_ptr!(ctx_out);
+        sha256_start(&provider, ctx_out)
+    }
+}
+
+/// Start a SHA-256 computation with the hash of the process-wide default crypto provider.
+///
+/// As `rustls_crypto_provider_sha256_start`, with the default provider. Returns
+/// `RUSTLS_RESULT_NO_DEFAULT_CRYPTO_PROVIDER` when there is no default provider.
+#[deprecated(since = "0.15.8", note = "use `rustls_crypto_provider_sha256_start()`")]
 #[no_mangle]
 pub extern "C" fn rustls_default_crypto_provider_sha256_start(
     ctx_out: *mut *mut rustls_sha256_context,
@@ -528,17 +546,25 @@ pub extern "C" fn rustls_default_crypto_provider_sha256_start(
         let Some(provider) = get_default_or_install_from_crate_features() else {
             return rustls_result::NoDefaultCryptoProvider;
         };
-        let sha256 = provider.cipher_suites.iter().find_map(|suite| {
-            let hash = suite.tls13()?.common.hash_provider;
-            (hash.algorithm() == HashAlgorithm::SHA256).then_some(hash)
-        });
-        match sha256 {
-            Some(hash) => {
-                set_boxed_mut_ptr(ctx_out, Some(hash.start()));
-                rustls_result::Ok
-            }
-            None => rustls_result::General,
+        sha256_start(&provider, ctx_out)
+    }
+}
+
+/// The SHA-256 of the TLS 1.3 cipher suites of `provider`, started, into `ctx_out`.
+fn sha256_start(
+    provider: &CryptoProvider,
+    ctx_out: &mut *mut rustls_sha256_context,
+) -> rustls_result {
+    let sha256 = provider.cipher_suites.iter().find_map(|suite| {
+        let hash = suite.tls13()?.common.hash_provider;
+        (hash.algorithm() == HashAlgorithm::SHA256).then_some(hash)
+    });
+    match sha256 {
+        Some(hash) => {
+            set_boxed_mut_ptr(ctx_out, Some(hash.start()));
+            rustls_result::Ok
         }
+        None => rustls_result::General,
     }
 }
 
@@ -776,13 +802,18 @@ mod tests {
         assert_ne!(buff, vec![0; 32]);
     }
 
-    /// Run a SHA-256 computation over `chunks` and return the digest in hex.
+    /// Run a SHA-256 computation over `chunks` with the hash of the `aws-lc-rs` provider and return
+    /// the digest in hex.
+    #[cfg(feature = "aws-lc-rs")]
     fn sha256_hex(chunks: &[&[u8]]) -> String {
+        let provider = rustls_aws_lc_rs_crypto_provider();
         let mut ctx = ptr::null_mut();
         assert_eq!(
-            rustls_default_crypto_provider_sha256_start(&mut ctx),
+            rustls_crypto_provider_sha256_start(provider, &mut ctx),
             rustls_result::Ok
         );
+        // The context does not keep the provider.
+        rustls_crypto_provider_free(provider);
         assert!(!ctx.is_null());
         for chunk in chunks {
             // An empty slice still needs a non-NULL pointer.
@@ -807,10 +838,11 @@ mod tests {
         out.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// SHA-256 of the default provider against known digests (FIPS 180-2 examples), in one piece
-    /// and in several.
+    /// SHA-256 of the `aws-lc-rs` provider against known digests (FIPS 180-2 examples), in one
+    /// piece and in several.
     #[test]
-    fn default_sha256() {
+    #[cfg(feature = "aws-lc-rs")]
+    fn provider_sha256() {
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert_eq!(sha256_hex(&[b"abc"]), abc);
         assert_eq!(sha256_hex(&[b"a", b"", b"bc"]), abc);
@@ -831,17 +863,50 @@ mod tests {
         );
     }
 
+    /// The deprecated start with the default provider gives the same digest, and a `NULL`
+    /// provider is refused.
     #[test]
-    fn sha256_null_parameters() {
+    #[cfg(feature = "aws-lc-rs")]
+    fn default_sha256_and_null_provider() {
+        let mut ctx = ptr::null_mut();
+        #[allow(deprecated)]
+        let result = rustls_default_crypto_provider_sha256_start(&mut ctx);
+        assert_eq!(result, rustls_result::Ok);
+        let mut out = [0u8; 32];
         assert_eq!(
-            rustls_default_crypto_provider_sha256_start(ptr::null_mut()),
+            rustls_sha256_context_update(ctx, b"abc".as_ptr(), 3),
+            rustls_result::Ok
+        );
+        assert_eq!(
+            rustls_sha256_context_finish(ctx, out.as_mut_ptr()),
+            rustls_result::Ok
+        );
+        rustls_sha256_context_free(ctx);
+        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, sha256_hex(&[b"abc"]));
+
+        let mut ctx = ptr::null_mut();
+        assert_eq!(
+            rustls_crypto_provider_sha256_start(ptr::null(), &mut ctx),
+            rustls_result::NullParameter
+        );
+        assert!(ctx.is_null());
+    }
+
+    #[test]
+    #[cfg(feature = "aws-lc-rs")]
+    fn sha256_null_parameters() {
+        let provider = rustls_aws_lc_rs_crypto_provider();
+        assert_eq!(
+            rustls_crypto_provider_sha256_start(provider, ptr::null_mut()),
             rustls_result::NullParameter
         );
         let mut ctx = ptr::null_mut();
         assert_eq!(
-            rustls_default_crypto_provider_sha256_start(&mut ctx),
+            rustls_crypto_provider_sha256_start(provider, &mut ctx),
             rustls_result::Ok
         );
+        rustls_crypto_provider_free(provider);
         let mut out = [0u8; 32];
         assert_eq!(
             rustls_sha256_context_update(ptr::null_mut(), b"a".as_ptr(), 1),
